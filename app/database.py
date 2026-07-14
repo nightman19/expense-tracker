@@ -1,6 +1,14 @@
+import os
+
 from sqlmodel import SQLModel, Session, create_engine
 
-DATABASE_URL = "sqlite:///./expenses.db"
+DATABASE_URL = os.environ.get("DATABASE_URL","sqlite:///./expenses.db")
+
+
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 
 # check_same_thread=False is needed only for SQLite + FastAPI's threaded requests.
 engine = create_engine(DATABASE_URL, echo=False, connect_args={"check_same_thread": False})

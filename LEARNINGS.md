@@ -130,6 +130,85 @@ as only one of them is ever managing that resource's lifecycle at a time;
 running both test suites together violated that assumption in a way neither
 file's fixture was written to expect.
 
+## 8. `test_api.py`'s fixture is SQLite-specific — discovered by actually running it against Postgres
+
+**Symptom:** while verifying the Postgres-ready `database.py` change against
+a real local Postgres instance, the full suite passed cleanly on the first
+run — then failed with `KeyError: 'id'` on the *second* run against the same
+database, with no code changes in between.
+
+**Cause:** `test_api.py`'s fixture resets state by deleting `expenses.db` —
+a SQLite-only operation. It has no equivalent for Postgres, so category
+names created by the first run (`"Food"`, `"Rent"`, etc.) were still present
+on the second, and `create_category` correctly returned a `409` conflict for
+data the test wasn't expecting to find.
+
+**Lesson:** this is the same underlying pattern as #5 and #7 (test fixtures
+built around one backend's specific reset mechanism don't generalize for
+free to a different backend), but it's worth its own entry because of *how*
+it surfaced: not from a bug report, but from deliberately running the same
+verification twice against a real Postgres instance while preparing a
+deployment guide, specifically to confirm the new `DATABASE_URL` code path
+actually worked end-to-end rather than just reading correctly. Truncating
+the tables and rerunning confirmed the underlying code was fine — the
+failure was entirely about test isolation, not application logic. The
+practical consequence: `test_api.py` must never be pointed at a real
+production `DATABASE_URL` (like a live Neon database) without a proper
+Postgres-aware reset, or it will leave real leftover test data behind with
+nothing cleaning it up.
+
+## 9. A CORS "fix" that silently did nothing — computed but never used
+
+**Symptom:** while hand-typing a change to add environment-driven CORS
+configuration, the code read `CORS_ORIGIN` (singular) from the environment,
+correctly parsed it into a Python list called `allow_origins` — and then
+passed a completely different, hardcoded `origins` list into the actual
+`CORSMiddleware` call. The computed value was never used anywhere.
+
+**Cause:** two similarly-named variables (`allow_origins` vs. `origins`)
+doing different jobs, with the wrong one wired into the one place that
+mattered. Nothing crashed, nothing errored — the code just silently didn't
+do what it looked like it did.
+
+**Lesson:** this class of bug is more dangerous than a typo that throws an
+exception, precisely because it doesn't announce itself. Setting
+`CORS_ORIGINS` on the deployed backend would have appeared to work (no
+error, no warning) while having zero actual effect — the failure would only
+have shown up later as a confusing CORS error in a browser console, with no
+obvious link back to "the env var I set is being ignored." Worth specifically
+checking, any time a computed value exists, that it's the *same* value
+actually passed to the thing that uses it — not just that a value was
+computed.
+
+## 10. Two test files silently interfering when run in the same process
+
+**Symptom:** `test_auth.py` (new, testing API key authentication) passed
+11/11 on its own. `test_api.py` passed 11/11 on its own. Run together in one
+`pytest test_auth.py test_api.py` command: 11 of `test_api.py`'s tests
+failed with `401 Unauthorized`.
+
+**Cause:** `test_auth.py` needs the app imported *after* `API_KEY` is set in
+the environment (auth.py reads it once, at import time), so its fixture
+sets the env var and force-reloads `app.auth`, `app.database`, and
+`app.main` via `importlib.reload()`. Python caches imported modules in
+`sys.modules` for the life of the process — once reloaded with
+`API_KEY="test-secret-key"` set, every subsequent `from app.main import
+app` in the *same process* gets that already-configured instance, auth
+switched on, even in a completely different test file that never touched
+`API_KEY` itself.
+
+**Lesson:** this is the same underlying category as #7 (shared process
+state across test files), but from a new angle — #7 was about a shared
+*file* two processes both touched; this is about a shared *Python module
+cache* within a single process. Any test file that needs to reload the app
+with different configuration (different env vars affecting module-level
+code) is implicitly making a promise that it must be run in its own process
+to stay isolated. The practical rule going forward: **always run
+`test_auth.py` as its own separate `pytest` invocation**, never combined
+with `test_api.py` or `test_mcp_server.py` in one command — confirmed
+working correctly when run separately; confirmed silently breaking the
+other suite when combined.
+
 ---
 
 ## A protocol quirk worth remembering (not a bug — just non-obvious)
