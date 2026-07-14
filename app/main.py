@@ -22,8 +22,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-default_origins = "http://localhost:5173,http:127.0.0.1:5173"
-cors_origins = os.environ.get("CORS_ORIGINs", default_origins)
+default_origins = "http://localhost:5173,http://127.0.0.1:5173"
+cors_origins = os.environ.get("CORS_ORIGINS", default_origins)
 
 allow_origins = [o.strip() for o in cors_origins.split(",")]
 
