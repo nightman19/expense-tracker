@@ -30,17 +30,16 @@ allow_origins = [o.strip() for o in cors_origins.split(",")]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
-    allow_credentials=True,
     allow_methods=["*"],  # Allows GET, POST, OPTIONS, PUT, DELETE, etc.
     allow_headers=["*"],  # Allows all headers (Authorization, Content-Type, etc.)
 )
 
 auth_dependency = [Depends(verify_api_key)]
 
-app.include_router(categories.router)
-app.include_router(expenses.router)
-app.include_router(budgets.router)
-app.include_router(summary.router)
+app.include_router(categories.router, dependencies=auth_dependency)
+app.include_router(expenses.router, dependencies=auth_dependency)
+app.include_router(budgets.router, dependencies=auth_dependency)
+app.include_router(summary.router, dependencies=auth_dependency)
 
 
 @app.get("/")
