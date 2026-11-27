@@ -211,6 +211,27 @@ other suite when combined.
 
 ---
 
+## 11. `auth_dependency` defined, never attached — security that was only on paper
+
+**Symptom:** after deploying, `curl` against `/categories` with *no* API key
+returned `200`, even though `API_KEY` was set on Render and `app/auth.py` was
+correct. The live app was serving real data to anyone.
+
+**Cause:** `main.py` created `auth_dependency = [Depends(verify_api_key)]` and
+then registered the routers with plain `app.include_router(categories.router)`
+— the `dependencies=auth_dependency` argument had been dropped while retyping.
+Nothing crashed or warned; the variable simply sat unused.
+
+**Lesson:** the second occurrence of the pattern in #9 (a value computed but
+never passed to the thing that uses it), this time on a security control, where
+silence is dangerous. Two habits came out of it: verify a protection from the
+*outside* (a real request with no key must get `401`, not "the code looks
+right"), and keep a test that fails if a route is ever left unprotected —
+`test_auth.py` now covers the period-budget routes too, so a forgotten
+`dependencies=` fails the suite instead of shipping.
+
+---
+
 ## A protocol quirk worth remembering (not a bug — just non-obvious)
 
 MCP tool results carry data two different ways depending on the tool's

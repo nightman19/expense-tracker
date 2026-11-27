@@ -68,8 +68,8 @@ uvicorn app.main:app --reload &
 pytest test_mcp_server.py -v
 ```
 
-27 tests total, all passing: 11 for the API, 16 for the MCP layer across all
-four primitives. If MCP tests fail with `KeyError` on a rerun, it's almost
+50 tests total, all passing: 27 for the API (including period-budget windows and
+overview math), 7 for auth, and 16 for the MCP layer across all four primitives. If MCP tests fail with `KeyError` on a rerun, it's almost
 always stale data from a previous run colliding on a unique constraint (see
 `LEARNINGS.md` §5) — stop `uvicorn`, delete `expenses.db`, restart, rerun.
 
@@ -120,6 +120,25 @@ real code rather than just in the spec:
 | **Tool** `get_summary` | callable by the LLM with a chosen `month` argument | an *action* the model decides to invoke |
 | **Resource** `expense://summary/{month}` | addressable directly by URI | *context* a client fetches, not something the model reasons about invoking |
 | **Prompt** `monthly-review` | returns a fully-formed message with real numbers already embedded, plus instructions | an *opinionated workflow*, not raw data |
+
+## Period budgets (day / week / month)
+
+An overall spending limit, separate from the per-category budgets above. Set
+once per period; it recurs automatically.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| `GET` | `/overview?period=day\|week\|month&date=YYYY-MM-DD` | Spent vs. budget for the period containing `date` (default: today). Weeks run Mon–Sun. |
+| `GET` | `/period-budgets` | All overall budgets |
+| `PUT` | `/period-budgets/{period}` | Create or replace the budget for a period (idempotent) |
+| `DELETE` | `/period-budgets/{period}` | Remove it (404 if none is set) |
+
+`remaining` is **computed from the expenses in the window on every request,
+never stored** — so deleting or editing an expense can't leave a running
+balance wrong. The window logic is a pure function (`app/periods.py`) so every
+boundary (Sunday vs. Monday, leap February, a week spanning New Year) is
+unit-tested directly. The table is new, so `create_all` adds it on deploy
+without touching existing data — no migration needed.
 
 ## What each MCP primitive does here
 

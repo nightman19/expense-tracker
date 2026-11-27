@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import verify_api_key
 from app.database import init_db
-from app.routers import budgets, categories, expenses, summary
+from app.routers import budgets, categories, expenses, overview, summary
 
 
 @asynccontextmanager
@@ -40,6 +40,7 @@ app.include_router(categories.router, dependencies=auth_dependency)
 app.include_router(expenses.router, dependencies=auth_dependency)
 app.include_router(budgets.router, dependencies=auth_dependency)
 app.include_router(summary.router, dependencies=auth_dependency)
+app.include_router(overview.router, dependencies=auth_dependency)
 
 
 @app.get("/")

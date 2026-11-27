@@ -72,3 +72,18 @@ def test_root_route_is_exempt_from_auth(authed_client):
     response = authed_client.get("/")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_overview_and_period_budget_routes_require_key(authed_client):
+    """New routes must be attached to the auth dependency in main.py —
+    the exact thing that was once defined but never wired up."""
+    assert authed_client.get("/overview?period=day").status_code == 401
+    assert authed_client.get("/period-budgets").status_code == 401
+    assert authed_client.put("/period-budgets/day", json={"amount": 10}).status_code == 401
+    assert authed_client.delete("/period-budgets/day").status_code == 401
+
+
+def test_overview_works_with_correct_key(authed_client):
+    headers = {"X-API-Key": "test-secret-key"}
+    assert authed_client.put("/period-budgets/day", json={"amount": 10}, headers=headers).status_code == 200
+    assert authed_client.get("/overview?period=day", headers=headers).status_code == 200

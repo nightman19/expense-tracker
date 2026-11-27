@@ -53,3 +53,24 @@ class MonthSummary(SQLModel):
     month: str  # "YYYY-MM"
     total_spent: float
     by_category: list[CategoryBreakdown]
+
+
+# --- Period budgets (overall day / week / month limits) ---
+class PeriodBudgetSet(SQLModel):
+    amount: float = Field(gt=0)
+
+
+class PeriodOverview(SQLModel):
+    """Spending against the overall budget for one period.
+
+    `remaining` is always computed from the expenses in the window — never
+    stored — so deleting or editing an expense can never leave it stale.
+    """
+
+    period: str
+    start_date: date_type
+    end_date: date_type
+    budget: Optional[float] = None
+    spent: float
+    remaining: Optional[float] = None
+    over_budget: bool = False

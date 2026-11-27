@@ -8,10 +8,12 @@ Uses a fresh in-memory-ish SQLite file per test session (deleted before/after)
 so tests don't pollute your real expenses.db.
 """
 import os
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.periods import period_window
 
 @pytest.fixture(scope="module")
 def client():
@@ -122,3 +124,92 @@ def test_404_on_missing_expense(client):
 def test_404_on_missing_category(client):
     r = client.get("/categories/999999")
     assert r.status_code == 404
+
+@pytest.mark.parametrize(
+    "period, anchor, expected",
+    [
+        ("day", date(2031, 3, 5), (date(2031, 3, 5), date(2031, 3, 5))),
+        ("week", date(2031, 3, 3), (date(2031, 3, 3), date(2031, 3, 9))),   # Monday: first day of its week
+        ("week", date(2031, 3, 5), (date(2031, 3, 3), date(2031, 3, 9))),   # midweek
+        ("week", date(2031, 3, 9), (date(2031, 3, 3), date(2031, 3, 9))),   # Sunday: LAST day of its week, not the first of the next
+        ("week", date(2031, 3, 10), (date(2031, 3, 10), date(2031, 3, 16))),  # next Monday starts a new week
+        ("week", date(2026, 12, 31), (date(2026, 12, 28), date(2027, 1, 3))),  # a week spanning a year boundary
+        ("month", date(2028, 2, 10), (date(2028, 2, 1), date(2028, 2, 29))),  # leap February
+        ("month", date(2026, 2, 10), (date(2026, 2, 1), date(2026, 2, 28))),  # non-leap February
+        ("month", date(2026, 12, 31), (date(2026, 12, 1), date(2026, 12, 31))),
+    ],
+)
+def test_period_window(period, anchor, expected):
+    assert period_window(period, anchor) == expected
+
+
+def _add_expense(client, amount, day):
+    r = client.post("/expenses", json={"amount": amount, "description": "overview test", "date": day})
+    assert r.status_code == 200
+
+
+def test_overview_counts_only_expenses_inside_the_window(client):
+    _add_expense(client, 1000, "2031-03-02")  # Sunday BEFORE the week -> in the month only
+    _add_expense(client, 50, "2031-03-03")    # Monday   -> week
+    _add_expense(client, 30, "2031-03-05")    # Wednesday -> day + week
+    _add_expense(client, 20, "2031-03-09")    # Sunday   -> week (last day)
+    _add_expense(client, 7, "2031-03-10")     # Monday AFTER the week -> month only
+
+    day = client.get("/overview?period=day&date=2031-03-05").json()
+    week = client.get("/overview?period=week&date=2031-03-05").json()
+    month = client.get("/overview?period=month&date=2031-03-05").json()
+
+    assert day["spent"] == 30
+    assert week["spent"] == 100
+    assert (week["start_date"], week["end_date"]) == ("2031-03-03", "2031-03-09")
+    assert month["spent"] == 1107
+
+
+def test_overview_remaining_and_over_budget(client):
+    _add_expense(client, 60, "2031-05-06")  # Tuesday; nothing else in that week/month
+    assert client.put("/period-budgets/week", json={"amount": 100}).status_code == 200
+    ok = client.get("/overview?period=week&date=2031-05-06").json()
+    assert ok["budget"] == 100 and ok["spent"] == 60
+    assert ok["remaining"] == 40 and ok["over_budget"] is False
+
+    assert client.put("/period-budgets/week", json={"amount": 50}).status_code == 200
+    over = client.get("/overview?period=week&date=2031-05-06").json()
+    assert over["remaining"] == -10 and over["over_budget"] is True
+
+
+def test_overview_remaining_follows_deletes(client):
+    """remaining is computed, not stored — deleting an expense must restore it."""
+    client.put("/period-budgets/day", json={"amount": 100})
+    e = client.post("/expenses", json={"amount": 25, "description": "x", "date": "2031-07-04"}).json()
+    assert client.get("/overview?period=day&date=2031-07-04").json()["remaining"] == 75
+    client.delete(f"/expenses/{e['id']}")
+    assert client.get("/overview?period=day&date=2031-07-04").json()["remaining"] == 100
+
+
+def test_overview_without_a_budget_has_no_remaining(client):
+    client.delete("/period-budgets/month")  # fine if it 404s — just making sure none is set
+    data = client.get("/overview?period=month&date=2031-09-15").json()
+    assert data["budget"] is None
+    assert data["remaining"] is None
+    assert data["over_budget"] is False
+
+
+def test_put_period_budget_is_an_upsert(client):
+    client.put("/period-budgets/month", json={"amount": 500})
+    client.put("/period-budgets/month", json={"amount": 800})
+    rows = [b for b in client.get("/period-budgets").json() if b["period"] == "month"]
+    assert len(rows) == 1 and rows[0]["amount"] == 800
+
+
+def test_delete_period_budget(client):
+    client.put("/period-budgets/day", json={"amount": 10})
+    assert client.delete("/period-budgets/day").status_code == 204
+    assert client.delete("/period-budgets/day").status_code == 404
+
+
+def test_period_budget_validation(client):
+    assert client.put("/period-budgets/week", json={"amount": 0}).status_code == 422
+    assert client.put("/period-budgets/week", json={"amount": -5}).status_code == 422
+    assert client.put("/period-budgets/year", json={"amount": 5}).status_code == 422
+    assert client.get("/overview?period=year").status_code == 422
+    assert client.get("/overview?period=day&date=not-a-date").status_code == 422

@@ -25,3 +25,15 @@ class Budget(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     category_id: int = Field(foreign_key="category.id", index=True)
     monthly_limit: float = Field(gt=0)
+
+class PeriodBudget(SQLModel, table=True):
+    """An overall spending limit for a recurring period: 'day', 'week' or 'month'.
+
+    One row per period (enforced by the unique constraint) — it recurs
+    automatically, so it's set once rather than re-entered every month.
+    Separate from Budget above, which is a per-category monthly limit.
+    """
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    period: str = Field(unique=True, index=True)
+    amount: float = Field(gt=0)
